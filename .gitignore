@@ -1,0 +1,14 @@
+# Xcode user data
+xcuserdata/
+*.xcuserstate
+
+# Build
+build/
+DerivedData/
+
+# OMC state
+.omc/state/
+.omc/prd.json
+
+# macOS
+.DS_Store
