@@ -9,17 +9,35 @@ import SwiftUI
 
 let sidebarSpring = Animation.spring(response: 0.42, dampingFraction: 0.88)
 
+@MainActor
+final class WindowBridge {
+    weak var window: NSWindow?
+
+    func attach(_ window: NSWindow) {
+        self.window = window
+    }
+
+    func performClose() {
+        window?.performClose(nil)
+    }
+
+    func performMiniaturize() {
+        window?.miniaturize(nil)
+    }
+
+    func performZoom() {
+        window?.zoom(nil)
+    }
+}
+
 struct ContentView: View {
     @Binding var isSidebarOpen: Bool
-    @State private var trafficLightsWidth: CGFloat = 64
+    @State private var windowBridge = WindowBridge()
 
     private let sidebarWidth: CGFloat = 220
-    private let borderWidth: CGFloat = 8
-    private let contentCornerRadius: CGFloat = 16
+    private let borderWidth: CGFloat = 6
+    private let contentCornerRadius: CGFloat = 10
     private let themeColor = Color(red: 0.84, green: 0.72, blue: 0.62)
-    private let trafficLightsLeadingInset: CGFloat = 18
-    private let trafficLightsTopInset: CGFloat = 18
-    private let trafficLightsTitleGap: CGFloat = 14
 
     private var sidebarTravel: CGFloat {
         sidebarWidth + borderWidth
@@ -27,10 +45,6 @@ struct ContentView: View {
 
     private var contentLeadingInset: CGFloat {
         borderWidth + (isSidebarOpen ? sidebarTravel : 0)
-    }
-
-    private var sidebarHeaderLeadingInset: CGFloat {
-        max(72, trafficLightsLeadingInset + trafficLightsWidth + trafficLightsTitleGap)
     }
 
     var body: some View {
@@ -46,28 +60,24 @@ struct ContentView: View {
 
                 SidebarView(
                     isSidebarOpen: $isSidebarOpen,
-                    headerLeadingInset: sidebarHeaderLeadingInset
+                    onCloseWindow: { windowBridge.performClose() },
+                    onMinimizeWindow: { windowBridge.performMiniaturize() },
+                    onZoomWindow: { windowBridge.performZoom() }
                 )
-                    .frame(width: sidebarWidth)
-                    .padding(.leading, borderWidth)
-                    .padding(.vertical, borderWidth)
-                    .clipped()
-                    .offset(x: isSidebarOpen ? 0 : -sidebarTravel)
-                    .opacity(isSidebarOpen ? 1 : 0.001)
-                    .allowsHitTesting(isSidebarOpen)
-                    .accessibilityHidden(!isSidebarOpen)
+                .frame(width: sidebarWidth)
+                .padding(.leading, borderWidth)
+                .padding(.vertical, borderWidth)
+                .clipped()
+                .offset(x: isSidebarOpen ? 0 : -sidebarTravel)
+                .opacity(isSidebarOpen ? 1 : 0.001)
+                .allowsHitTesting(isSidebarOpen)
+                .accessibilityHidden(!isSidebarOpen)
             }
         }
         .ignoresSafeArea()
         .animation(sidebarSpring, value: isSidebarOpen)
         .background {
-            WindowAccessor(
-                isSidebarOpen: isSidebarOpen,
-                sidebarTravel: sidebarTravel,
-                leadingInset: borderWidth + trafficLightsLeadingInset,
-                topInset: trafficLightsTopInset,
-                trafficLightsWidth: $trafficLightsWidth
-            )
+            WindowAccessor(windowBridge: windowBridge)
         }
     }
 
@@ -148,143 +158,56 @@ private struct ToolbarIconButtonStyle: ButtonStyle {
 
 // MARK: - Window Configuration
 
-/// Positions the native traffic-light buttons in the sidebar header area.
 private struct WindowAccessor: NSViewRepresentable {
-    let isSidebarOpen: Bool
-    let sidebarTravel: CGFloat
-    let leadingInset: CGFloat
-    let topInset: CGFloat
-    @Binding var trafficLightsWidth: CGFloat
+    let windowBridge: WindowBridge
 
-    final class Coordinator {
-        var isConfigured = false
-        var lastSidebarState: Bool?
-        weak var buttonContainer: NSView?
-        weak var themeFrame: NSView?
-        weak var closeButton: NSButton?
-        weak var minimizeButton: NSButton?
-        weak var zoomButton: NSButton?
+    func makeNSView(context: Context) -> TrafficLightHidingView {
+        TrafficLightHidingView(windowBridge: windowBridge)
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func updateNSView(_ nsView: TrafficLightHidingView, context: Context) {}
+}
 
-    func makeNSView(context: Context) -> NSView { NSView() }
+private final class TrafficLightHidingView: NSView {
+    private let windowBridge: WindowBridge
+    private var isConfigured = false
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        guard let window = nsView.window else { return }
-        let coordinator = context.coordinator
-
-        if !coordinator.isConfigured {
-            window.isMovableByWindowBackground = true
-            setupTrafficLights(in: window, coordinator: coordinator)
-            coordinator.isConfigured = true
-        }
-
-        syncTrafficLightsWidth(using: coordinator)
-
-        let shouldAnimate = coordinator.lastSidebarState != nil && coordinator.lastSidebarState != isSidebarOpen
-        coordinator.lastSidebarState = isSidebarOpen
-        positionTrafficLights(using: coordinator, animated: shouldAnimate)
+    init(windowBridge: WindowBridge) {
+        self.windowBridge = windowBridge
+        super.init(frame: .zero)
     }
 
-    private func setupTrafficLights(in window: NSWindow, coordinator: Coordinator) {
-        guard let closeButton = window.standardWindowButton(.closeButton),
-              let minimizeButton = window.standardWindowButton(.miniaturizeButton),
-              let zoomButton = window.standardWindowButton(.zoomButton),
-              let contentView = window.contentView,
-              let themeFrame = contentView.superview else { return }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-        let hostView: NSView
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window, !isConfigured else { return }
+        isConfigured = true
 
-        if let existingHost = coordinator.buttonContainer {
-            hostView = existingHost
-        } else {
-            let newHost = NSView(frame: .zero)
-            newHost.wantsLayer = true
-            newHost.layer?.backgroundColor = .clear
-            themeFrame.addSubview(newHost, positioned: .above, relativeTo: nil)
-            hostView = newHost
-        }
+        window.isMovableByWindowBackground = true
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        windowBridge.attach(window)
 
-        coordinator.buttonContainer = hostView
-        coordinator.themeFrame = themeFrame
-        coordinator.closeButton = closeButton
-        coordinator.minimizeButton = minimizeButton
-        coordinator.zoomButton = zoomButton
-
-        layoutTrafficLights(in: hostView, closeButton: closeButton, minimizeButton: minimizeButton, zoomButton: zoomButton)
-        hostView.autoresizingMask = [.maxXMargin, .minYMargin]
-    }
-
-    private func syncTrafficLightsWidth(using coordinator: Coordinator) {
-        guard let container = coordinator.buttonContainer else { return }
-
-        let measuredWidth = container.frame.width
-        guard abs(trafficLightsWidth - measuredWidth) > 0.5 else { return }
-
-        DispatchQueue.main.async {
-            trafficLightsWidth = measuredWidth
+        hideTrafficLights()
+        DispatchQueue.main.async { [weak self] in
+            self?.hideTrafficLights()
         }
     }
 
-    private func layoutTrafficLights(
-        in hostView: NSView,
-        closeButton: NSButton,
-        minimizeButton: NSButton,
-        zoomButton: NSButton
-    ) {
-        let buttons = [closeButton, minimizeButton, zoomButton]
-        let spacing: CGFloat = 6
-        let maxHeight = buttons.map(\.frame.height).max() ?? 14
-
-        var x: CGFloat = 0
-
-        for button in buttons {
-            if button.superview !== hostView {
-                button.removeFromSuperview()
-                hostView.addSubview(button)
-            }
-
-            let y = (maxHeight - button.frame.height) / 2
-            button.setFrameOrigin(NSPoint(x: x, y: y))
-            button.autoresizingMask = []
-            x += button.frame.width + spacing
+    private func hideTrafficLights() {
+        guard let window else { return }
+        for buttonType: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(buttonType)?.isHidden = true
         }
-
-        if !buttons.isEmpty {
-            x -= spacing
-        }
-
-        hostView.frame.size = NSSize(width: x, height: maxHeight)
-    }
-
-    private func positionTrafficLights(using coordinator: Coordinator, animated: Bool) {
-        guard let container = coordinator.buttonContainer,
-              let themeFrame = coordinator.themeFrame else { return }
-
-        let origin = NSPoint(
-            x: isSidebarOpen ? leadingInset : leadingInset - sidebarTravel,
-            y: themeFrame.bounds.height - container.frame.height - topInset
-        )
-
-        guard container.frame.origin != origin || container.alphaValue != (isSidebarOpen ? 1 : 0) else { return }
-
-        if animated {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.26
-                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
-                container.animator().setFrameOrigin(origin)
-                container.animator().alphaValue = isSidebarOpen ? 1 : 0
-            }
-        } else {
-            container.setFrameOrigin(origin)
-            container.alphaValue = isSidebarOpen ? 1 : 0
-        }
+        window.standardWindowButton(.closeButton)?.superview?.isHidden = true
     }
 }
 
-#Preview {
-    @Previewable @State var isSidebarOpen = true
-    ContentView(isSidebarOpen: $isSidebarOpen)
-        .frame(width: 1100, height: 720)
+struct ContentView_Previews: PreviewProvider {
+    static var previews: some View {
+        ContentView(isSidebarOpen: .constant(true))
+            .frame(width: 1100, height: 720)
+    }
 }

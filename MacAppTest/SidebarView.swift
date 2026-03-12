@@ -9,7 +9,9 @@ import SwiftUI
 
 struct SidebarView: View {
     @Binding var isSidebarOpen: Bool
-    let headerLeadingInset: CGFloat
+    let onCloseWindow: () -> Void
+    let onMinimizeWindow: () -> Void
+    let onZoomWindow: () -> Void
     @State private var selectedFolder: String? = "AI"
     @State private var hoveredFolder: String?
 
@@ -27,6 +29,7 @@ struct SidebarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            .border(.red)
 
             shortcutsGrid
                 .padding(.horizontal, 8)
@@ -69,7 +72,14 @@ struct SidebarView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 12) {
+            TrafficLightsView(
+                onClose: onCloseWindow,
+                onMinimize: onMinimizeWindow,
+                onZoom: onZoomWindow
+            )
+            .border(.blue)
+
             Text("Work")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.primary.opacity(0.9))
@@ -88,11 +98,9 @@ struct SidebarView: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.leading, headerLeadingInset)
+        .padding(.leading, 8)
         .padding(.trailing, 12)
-        .padding(.top, 10)
-        .padding(.bottom, 12)
-        .frame(height: 52, alignment: .bottom)
+        .padding(.vertical, 8)
     }
 
     private var shortcutsGrid: some View {
@@ -183,6 +191,143 @@ struct SidebarView: View {
     }
 }
 
+private struct TrafficLightsView: View {
+    @Environment(\.controlActiveState) private var controlActiveState
+    let onClose: () -> Void
+    let onMinimize: () -> Void
+    let onZoom: () -> Void
+    @State private var isHoveringGroup = false
+
+    private var isWindowActive: Bool {
+        controlActiveState != .inactive
+    }
+
+    var body: some View {
+        HStack(spacing: 9) {
+            TrafficLightButton(
+                kind: .close,
+                showsColored: isWindowActive || isHoveringGroup,
+                showsGlyph: isHoveringGroup,
+                action: onClose
+            )
+            TrafficLightButton(
+                kind: .minimize,
+                showsColored: isWindowActive || isHoveringGroup,
+                showsGlyph: isHoveringGroup,
+                action: onMinimize
+            )
+            TrafficLightButton(
+                kind: .zoom,
+                showsColored: isWindowActive || isHoveringGroup,
+                showsGlyph: isHoveringGroup,
+                action: onZoom
+            )
+        }
+        .padding(1)
+        .onHover { hovering in
+            isHoveringGroup = hovering
+        }
+    }
+}
+
+private struct TrafficLightButton: View {
+    enum Kind {
+        case close, minimize, zoom
+    }
+
+    let kind: Kind
+    let showsColored: Bool
+    let showsGlyph: Bool
+    let action: () -> Void
+    @State private var isPressed = false
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(fillColor)
+                    .overlay {
+                        Circle()
+                            .strokeBorder(strokeColor, lineWidth: 0.5)
+                    }
+
+                if isPressed {
+                    Circle()
+                        .fill(Color.black.opacity(0.1))
+                }
+
+                Canvas { context, size in
+                    drawGlyph(in: context, size: size)
+                }
+                .frame(width: 7, height: 7)
+                .opacity(showsGlyph ? 1 : 0)
+            }
+            .frame(width: 14, height: 14)
+        }
+        .buttonStyle(.plain)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in if !isPressed { isPressed = true } }
+                .onEnded { _ in isPressed = false }
+        )
+    }
+
+    private func drawGlyph(in context: GraphicsContext, size: CGSize) {
+        let color = Color(nsColor: NSColor(calibratedWhite: 0, alpha: 0.5))
+        let rect = CGRect(origin: .zero, size: size)
+
+        switch kind {
+        case .close:
+            var path = Path()
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+            context.stroke(path, with: .color(color),
+                           style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+
+        case .minimize:
+            var path = Path()
+            path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+            context.stroke(path, with: .color(color),
+                           style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+
+        case .zoom:
+            let s = size.width * 0.45
+            var tl = Path()
+            tl.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            tl.addLine(to: CGPoint(x: rect.minX + s, y: rect.minY))
+            tl.addLine(to: CGPoint(x: rect.minX, y: rect.minY + s))
+            tl.closeSubpath()
+            context.fill(tl, with: .color(color))
+
+            var br = Path()
+            br.move(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            br.addLine(to: CGPoint(x: rect.maxX - s, y: rect.maxY))
+            br.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - s))
+            br.closeSubpath()
+            context.fill(br, with: .color(color))
+        }
+    }
+
+    private var fillColor: Color {
+        if showsColored {
+            switch kind {
+            case .close:    return Color(red: 1.0, green: 0.45, blue: 0.42)   // #FF736A
+            case .minimize: return Color(red: 0.996, green: 0.737, blue: 0.18) // #FEBC2E
+            case .zoom:     return Color(red: 0.098, green: 0.765, blue: 0.196) // #19C332
+            }
+        } else {
+            return Color.black.opacity(0.15)
+        }
+    }
+
+    private var strokeColor: Color {
+        .black.opacity(0.1)
+    }
+}
+
 private struct SidebarCapsuleButton<Content: View>: View {
     var background: Color = Color.white.opacity(0.12)
     @ViewBuilder var content: Content
@@ -203,9 +348,15 @@ private struct SidebarShortcut {
     let tint: Color
 }
 
-#Preview {
-    @Previewable @State var isSidebarOpen = true
-    SidebarView(isSidebarOpen: $isSidebarOpen, headerLeadingInset: 96)
+struct SidebarView_Previews: PreviewProvider {
+    static var previews: some View {
+        SidebarView(
+            isSidebarOpen: .constant(true),
+            onCloseWindow: {},
+            onMinimizeWindow: {},
+            onZoomWindow: {}
+        )
         .frame(width: 220, height: 720)
         .background(Color(red: 0.84, green: 0.72, blue: 0.62))
+    }
 }
